@@ -299,27 +299,27 @@ void mean_min_max(Motion_Sample *ordered_window)
 {
     double a_x_mean = 0;
     double a_x_min = DBL_MAX;
-    double a_x_max = DBL_MIN;
+    double a_x_max = -DBL_MAX;
 
     double a_y_mean = 0;
     double a_y_min = DBL_MAX;
-    double a_y_max = DBL_MIN;
+    double a_y_max = -DBL_MAX;
 
     double a_z_mean = 0;
     double a_z_min = DBL_MAX;
-    double a_z_max = DBL_MIN;
+    double a_z_max = -DBL_MAX;
 
     double dps_x_mean = 0;
     double dps_x_min = DBL_MAX;
-    double dps_x_max = DBL_MIN;
+    double dps_x_max = -DBL_MAX;
 
     double dps_y_mean = 0;
     double dps_y_min = DBL_MAX;
-    double dps_y_max = DBL_MIN;
+    double dps_y_max = -DBL_MAX;
 
     double dps_z_mean = 0;
     double dps_z_min = DBL_MAX;
-    double dps_z_max = DBL_MIN;
+    double dps_z_max = -DBL_MAX;
 
     for (int i = 0; i < WINDOW_SIZE; ++i)
     {
@@ -375,13 +375,13 @@ void mean_min_max(Motion_Sample *ordered_window)
 
 void max_neighbor_diff(Motion_Sample *ordered_window)
 {
-    double max_neighbor_diff_a_x = DBL_MIN;
-    double max_neighbor_diff_a_y = DBL_MIN;
-    double max_neighbor_diff_a_z = DBL_MIN;
+    double max_neighbor_diff_a_x = -DBL_MAX;
+    double max_neighbor_diff_a_y = -DBL_MAX;
+    double max_neighbor_diff_a_z = -DBL_MAX;
 
-    double max_neighbor_diff_dps_x = DBL_MIN;
-    double max_neighbor_diff_dps_y = DBL_MIN;
-    double max_neighbor_diff_dps_z = DBL_MIN;
+    double max_neighbor_diff_dps_x = -DBL_MAX;
+    double max_neighbor_diff_dps_y = -DBL_MAX;
+    double max_neighbor_diff_dps_z = -DBL_MAX;
 
     for (uint32_t i = 0; i < WINDOW_SIZE - 1; ++i)
     {

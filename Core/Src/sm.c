@@ -136,7 +136,14 @@ void sm_dispatch(Events event)
         break;
 
     case DEGRADED:
-	UartCmd_PrintGeneral("degraded");
+        //to do
+        //check time span of DEGRADED status and decide whether to clear the classification window and due to gap in samples
+	    UartCmd_PrintGeneral("degraded");
+        break;
+    
+    case RECOVERY:
+        Error_Handler();
+        break;
 
     default:
         break;

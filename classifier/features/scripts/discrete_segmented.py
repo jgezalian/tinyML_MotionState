@@ -119,6 +119,7 @@ def extract_attribute_features(segment, attribute):
 
 
 def magnitude(segment):
+    #segment["x_x"] represents a series. This will return a new series of magnitudes
     segment["a_mag"] = np.sqrt(
         segment["a_x"] ** 2 + segment["a_y"] ** 2 + segment["a_z"] ** 2
     )
@@ -129,13 +130,14 @@ def magnitude(segment):
 
 def extract_segment_features(segment_id, segment, motion):
 
-    N = 30
+    WINDOW_SIZE = 30
+    STRIDE_SIZE = 10
     rows = []
-    for start in range(0, len(segment), N):
-        window = segment.iloc[start : start + N]
+    for start in range(0, len(segment) - WINDOW_SIZE + 1, STRIDE_SIZE):
+        window = segment.iloc[start : start + WINDOW_SIZE]
 
-        if len(window) < N:
-            break
+        # if len(window) < WINDOW_SIZE:
+        #     break
 
         magnitude(window)
         row = {

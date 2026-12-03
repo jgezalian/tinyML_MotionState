@@ -167,7 +167,7 @@ def extract_segment_features(segment_id, segment, motion):
 def time_split(df):
     eps = 1e-9
     segments = []
-    indices = df.index[df["time_sec"] % 1.2 < eps]
+    indices = df.index[df["time_sec"] % 0.6 < eps]
     for iter, index in enumerate(indices):
         # N sample segments
         N = 30

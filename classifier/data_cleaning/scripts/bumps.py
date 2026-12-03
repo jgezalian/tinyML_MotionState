@@ -26,7 +26,7 @@ def clean(df, train_data_clean_path):
     peaks = find_peaks(df["a_z"], height=1.15, distance=50)
     peak_indices = peaks[0]
 
-    #trial and error for peak offset range until I captured single bump (e.g going over front and back wheels) with 
+    #trial and error for peak offset range until I captured single bump (e.g going over front and back wheels)
     ranges = [(idx - 15, idx + 15) for idx in peak_indices]
 
     segments = []

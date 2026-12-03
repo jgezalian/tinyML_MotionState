@@ -21,6 +21,8 @@ test_features = test.drop(columns="label")
 X = train.drop(columns=["label"])
 y = pd.read_csv(train_features_csv)["label"]
 
+
+#not actually using X_test, y_test 
 X_train, X_test, y_train, y_test = train_test_split(
     X, np.ravel(y), test_size=0.10, random_state=0, stratify=np.ravel(y)
 )
@@ -29,6 +31,8 @@ rnd_clf = RandomForestClassifier(
     n_estimators=100, max_depth=7, n_jobs=-1, random_state=0, class_weight="balanced"
 )
 
+
+#should change this to X, y
 rnd_clf.fit(X_train, (y_train))
 
 score = rnd_clf.score(test_features, test_classes)

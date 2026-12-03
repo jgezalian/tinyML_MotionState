@@ -1,0 +1,11 @@
+Will implement ODR-trigger acquisition, with haodr as fallback.
+ODR-trigger will allow for 60ms acquisition if TIM period is set to 720ms and 12 samples per period
+Haodr is simpler and doesn't need its own external timer, but can only produce at 15.625hz = ~64ms
+Will treat this as the most critical component of the system so prioritizing matching the 60ms acquisition
+in the training data, but if some discrepancy is ok and can't spare another TIM line, haodr would be the fallback
+
+CUBEMX changes:
+enabled tim3 with 720ms period with 1ms pulse on channel2
+enabled EXTI line interrupts in NVIC
+set pb4 to GPIO_EXTI4
+set pb5 to tim3_ch2

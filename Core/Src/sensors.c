@@ -1,7 +1,16 @@
 #include "sensors.h"
+#include "sm.h"
 #include "uart_cmd.h"
 #include <stdint.h>
-#include "sm.h"
+
+// iks4a1 datasheet provides sensor address with SDO set to either hi or lo by default.
+// for example, the LSM6DSV16X has default address D7h with SDO default hi.
+// In the LSM6DSV16X datasheet, it states:
+//  "The slave address (SAD) associated to the LSM6DSV16X is 110101xb."
+// With SDO hi, that becomes 1101011.
+// this must then be left shifted to provide a r/w bit which the HAL_I2C_R/W functions set
+// 1101011 << 1 = 1101 0110 (D6h)
+// For read, the address becomes 1101 0111 (D7h)
 
 // STTS22H 0011 1000
 // 0111 0000
@@ -15,10 +24,10 @@
 // 1011 1010
 // 0xBA
 
-// SHT40-AD1B 0x44
-// 0100 0100
-// 1000 1000
-// 0x88
+// SHT40AD1B has no hi or lo default, DS specifies 89h
+// 1000 1001 -- read bit is set to 1
+// clear r/w bit 1000 1000
+//  0x88
 
 #define STTS22H_ADD 0x70    // temperature
 #define LSM6DSV16X_ADD 0xD6 // IMU
@@ -125,6 +134,11 @@ LSM6DSV16X_Sample *_LSM6DSV16X_Sample_Ptr = NULL;
 void CALC_SHT40_AD1B_CRC(uint8_t *data, uint8_t *crc, uint8_t num_bytes)
 {
 
+    // At start up, algorithm sets CRC to the initial CRC value XOR with the dividend.
+    // Once CRC MSB is equal to one, algorithm shifts CRC one bit to the left and XORs it with the generator polynomial.
+    // Otherwise, it only shifts CRC one bit to the left.
+    // Figure below describes the algorithm used in STM32 MCUs.
+
     for (int i = 0; i < num_bytes; ++i)
     {
         *crc ^= *(data + i);
@@ -192,6 +206,7 @@ bool Sensors_Init()
     }
 
     // SHT40_AD1B does not have WHOAMI register, use serial #
+    //[2 * 8-bit data; 8-bit CRC; 2 * 8-bit data; 8-bit CRC]      
     uint8_t SHT40_AD1B_SRL_CMD = 0x89;
     SHT40_AD1B_SensorCodes.DeviceReadyStatus =
         HAL_I2C_Master_Transmit(&hi2c1, SHT40_AD1B_ADD, &SHT40_AD1B_SRL_CMD, 1, 100);
@@ -224,6 +239,7 @@ bool LSM6DSV16X_Read_Ready()
 {
     // LSM6DSV16X accelerometer
     //  set data-ready interrupt on INT1_CTRL
+    // to do, actually use data-ready interrupt rather than polling with TIM2 callback
     uint8_t tx_byte = 0x01;
     //
     if (HAL_I2C_Mem_Write(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_INT1_CTRL, 1, &tx_byte, 1, 100) != HAL_OK)
