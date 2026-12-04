@@ -1,7 +1,9 @@
 #ifndef SM_H
 #define SM_H
+#include <stdbool.h>
 
-typedef enum {
+typedef enum
+{
     NO_EVENT,
     EVENT_BOOT,
     EVENT_BOOT_SUCCESS,
@@ -15,5 +17,7 @@ typedef enum {
 
 
 void sm_dispatch(Events event);
+bool in_safe_mode();
+bool in_degraded_mode();
 
 #endif

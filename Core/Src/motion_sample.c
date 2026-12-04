@@ -28,6 +28,10 @@ void Motion_Sample_Load()
 
 void MotionBuffer_AddSample(Motion_Sample *_Motion_Sample)
 {
+    if(write_index >= WINDOW_SIZE) {
+        //write index somehow got corrupted, consider dropping frame and starting over
+    }
+
     buffer[write_index] = *_Motion_Sample;
 
     write_index = (write_index + 1) % WINDOW_SIZE;
@@ -38,6 +42,13 @@ void MotionBuffer_AddSample(Motion_Sample *_Motion_Sample)
     }
 
     new_samples_since_prediction++;
+}
+
+void MotionBuffer_Reset() {
+    write_index = 0;
+    sample_count = 0;
+    new_samples_since_prediction = 0;
+    first_prediction_done = false;
 }
 
 //initial classification will be done when buffer fills, then every 10 new samples;

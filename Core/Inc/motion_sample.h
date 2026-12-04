@@ -1,6 +1,6 @@
 #ifndef MOTION_SAMPLE_H
 #define MOTION_SAMPLE_H
-#include "sensors.h"
+#include <stdbool.h>
 
 typedef struct
 {
@@ -32,6 +32,7 @@ extern BufferReadyToClassify _BufferReadyToClassify;
 extern Motion_Sample* _Motion_Sample;
 
 void MotionBuffer_AddSample(Motion_Sample *_Motion_Sample);
+void MotionBuffer_Reset();
 bool MotionBuffer_ShouldClassify(void);
 void MotionBuffer_MarkClassified(void);
 Motion_Sample *MotionBuffer_OrderedWindow(void);

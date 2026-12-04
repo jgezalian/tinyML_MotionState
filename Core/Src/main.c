@@ -49,6 +49,8 @@
 /* Private macro -------------------------------------------------------------*/
 /* USER CODE BEGIN PM */
 Events event = NO_EVENT;
+extern char safe_mode_cause[];
+extern char degraded_mode_cause[];
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
@@ -96,27 +98,37 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
 
-    if (HAL_IWDG_Refresh(&hiwdg) != HAL_OK)
-    {
-        Error_Handler();
-    }
+    // if missing samples due to long processing time was a concern, another option
+    // would be to have the sensor write to its queue, and then interrupt when the queue
+    // is filled to a certain point
 
     // data ready
     if (GPIO_Pin == GPIO_PIN_4)
     {
         LSM6DSV16X_sample_due = true;
-
     }
     else
     {
         __NOP();
     }
-
 }
 
 void Start_TIM3_Pulse()
 {
     HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_2);
+}
+
+void Stop_TIM3_Pulse()
+{
+    HAL_TIM_PWM_Stop(&htim3, TIM_CHANNEL_2);
+}
+
+void IWDG_Refresh()
+{
+    if (HAL_IWDG_Refresh(&hiwdg) != HAL_OK)
+    {
+        Error_Handler();
+    }
 }
 
 /* USER CODE END 0 */
@@ -127,8 +139,8 @@ void Start_TIM3_Pulse()
  */
 int main(void)
 {
-    /* USER CODE BEGIN 1 */
 
+    /* USER CODE BEGIN 1 */
     /* USER CODE END 1 */
 
     /* MCU Configuration--------------------------------------------------------*/
@@ -137,8 +149,6 @@ int main(void)
     HAL_Init();
 
     /* USER CODE BEGIN Init */
-    MX_IWDG_Init();
-
     sm_dispatch(EVENT_BOOT);
 
     /* USER CODE END Init */
@@ -153,6 +163,7 @@ int main(void)
     /* Initialize all configured peripherals */
     MX_GPIO_Init();
     MX_USART2_UART_Init();
+    UartCmd_Init();
     MX_I2C1_Init();
     MX_TIM2_Init();
     MX_IWDG_Init();
@@ -161,11 +172,6 @@ int main(void)
     HAL_TIM_Base_Start_IT(&htim2);
     Button_Init();
     Led_Init();
-    UartCmd_Init();
-
-
-
-
 
     uint32_t csr = *(volatile uint32_t *)RCC_CSR_ADDR;
 
@@ -177,46 +183,62 @@ int main(void)
     }
 
     // refresh watchdog after peripherals init
-    if (HAL_IWDG_Refresh(&hiwdg) != HAL_OK)
-    {
-        Error_Handler();
-    }
+    IWDG_Refresh();
 
     sm_dispatch(EVENT_BOOT_SUCCESS);
 
     sm_dispatch(EVENT_SENSOR_INIT);
 
     // refresh watchdog after sensor init
-    if (HAL_IWDG_Refresh(&hiwdg) != HAL_OK)
-    {
-        Error_Handler();
-    }
+    IWDG_Refresh();
 
-    sm_dispatch(EVENT_SENSOR_INIT_SUCCESS);
+    // read a sample to bring INT1 lo in case of restart
+    sm_dispatch(EVENT_DATA_READ);
 
-    //read throwaway sample to bring INT1 lo in case of restart
-    LSM6DSV16X_DataReady();
-    SensorReadStatus read_status = LSM6DSV16X_ReadData();
+    IWDG_Refresh();
 
     /* USER CODE END 2 */
-
     /* Infinite loop */
     /* USER CODE BEGIN WHILE */
+    bool sm_first_pass = true;
+    bool deg_first_pass = true;
     while (1)
     {
-        if (HAL_IWDG_Refresh(&hiwdg) != HAL_OK)
+        if (in_safe_mode())
         {
-            Error_Handler();
+            if (sm_first_pass)
+            {
+                UartCmd_PrintGeneral("SAFE_MODE\n\r");
+                sm_first_pass = false;
+            }
+            UartCmd_PrintGeneral(safe_mode_cause);
+            IWDG_Refresh();
+            // do safe_mode work
+            // periodically try to reset sensors
+            continue;
+        }
+
+        if (in_degraded_mode())
+        {
+            if (deg_first_pass)
+            {
+                UartCmd_PrintGeneral("DEGRADED\n\r");
+                deg_first_pass = false;
+            }
+            IWDG_Refresh();
+            continue;
+            // notify that state is degraded, retry problematic process and transition out of degraded
+            // once consistent success occurs.
         }
 
         if (LSM6DSV16X_sample_due)
         {
             LSM6DSV16X_sample_due = false;
+
             sm_dispatch(EVENT_DATA_READ);
-            if (HAL_IWDG_Refresh(&hiwdg) != HAL_OK)
-            {
-                Error_Handler();
-            }
+
+            IWDG_Refresh();
+
             sm_dispatch(EVENT_CHECK_BUFFER);
 
             if (_BufferReadyToClassify == READY)
@@ -225,39 +247,9 @@ int main(void)
             }
 
             // refresh watchdog after classify
-            if (HAL_IWDG_Refresh(&hiwdg) != HAL_OK)
-            {
-                Error_Handler();
-            }
-            // data_print_counter_ms += 20;
-
-            // if (data_print_counter_ms >= data_print_interval_ms)
-            // {
-            //     data_print_counter_ms = 0;
-
-            //     sm_dispatch(EVENT_DATA_READ);
-
-            //     // refresh watchdog after data read
-            //     if (HAL_IWDG_Refresh(&hiwdg) != HAL_OK)
-            //     {
-            //         Error_Handler();
-            //     }
-
-            //     sm_dispatch(EVENT_CHECK_BUFFER);
-
-            //     if (_BufferReadyToClassify == READY)
-            //     {
-            //         sm_dispatch(EVENT_CLASSIFY);
-            //     }
-
-            //     // refresh watchdog after classify
-            //     if (HAL_IWDG_Refresh(&hiwdg) != HAL_OK)
-            //     {
-            //         Error_Handler();
-            //     }
-
-            //     // UartCmd_PrintSensorDataCSV(_LSM6DSV16X_Sample, LPS22DF_Sample);
-            // }
+            IWDG_Refresh();
+            // UartCmd_PrintSensorDataCSV(_LSM6DSV16X_Sample, LPS22DF_Sample);
+            //  }
         }
 
         /* USER CODE END WHILE */
@@ -559,7 +551,7 @@ static void MX_GPIO_Init(void)
     GPIO_InitStruct.Pin = GPIO_PIN_4;
     GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
     GPIO_InitStruct.Pull = GPIO_PULLDOWN;
-    //GPIO_InitStruct.Pull = GPIO_NOPULL;
+    // GPIO_InitStruct.Pull = GPIO_NOPULL;
     HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
     /* EXTI interrupt init*/
@@ -583,9 +575,12 @@ void Error_Handler(void)
 {
     /* USER CODE BEGIN Error_Handler_Debug */
     /* User can add his own implementation to report the HAL error return state */
+    // error handler is called for fatal errors
     __disable_irq();
-    event = EVENT_ERROR;
-    sm_dispatch(event);
+    // event = EVENT_ERROR;
+    // sm_dispatch(event);
+
+    // allow the IWDG to reset
     while (1)
     {
     }

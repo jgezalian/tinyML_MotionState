@@ -18,9 +18,19 @@ set pb5 to tim3_ch2 - corresponds to CN9 pin 5 arduino/INT2 in iks4a1
 Used multimeter to debug pulse to INT2 on IKS4a1 - set pulse to 360 and read 1.4hz, CN7 pin 20 gnd, CN10 pin 29 INT2
 Used multimeter to check data ready to INT1, cn7 pin 20 gnd cn10 pin 27 INT1, read 3.3v
 Both read expected values. INT1 was staying hi at startup because the uint8_t tick counter in 
-LSM6DSV16X_DataReady() was getting truncated as ticks surpassed 255. Switched to uint32_t and read a throwaway sample before
+LSM6DSV16X_DataReady() was getting truncated as ticks surpassed 255 (hal get tick returns ticks elapsed since program start). Switched to uint32_t and read a throwaway sample before
 main loop to bring INT1 lo. 
 
 Todo:
 define degradation path 
 research downsampling/fft analysis as a better method for determining sample acquisition rate
+
+Degradation paths:
+Boot failure:
+    let IWDG timeout and reset board
+Sensor init failure:
+    Power down sensors, bounded sensor init retry. If repeated failures, reset board
+Data read failure:
+    Bounded retry, drop frame after N retries. If dropping was not an option, store data and reset sensors
+Classification failure:
+    If data is critical, store data and retry

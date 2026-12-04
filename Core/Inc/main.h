@@ -31,7 +31,7 @@ extern "C" {
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include <stdbool.h>
 /* USER CODE END Includes */
 
 /* Exported types ------------------------------------------------------------*/
@@ -75,8 +75,10 @@ void Error_Handler(void);
 
 /* USER CODE BEGIN Private defines */
 void Start_TIM3_Pulse();
-/* USER CODE END Private defines */
+void Stop_TIM3_Pulse();
+void IWDG_Refresh();
 
+/* USER CODE END Private defines */
 #ifdef __cplusplus
 }
 #endif

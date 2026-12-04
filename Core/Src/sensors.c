@@ -2,6 +2,7 @@
 #include "main.h"
 #include "sm.h"
 #include "uart_cmd.h"
+#include <stdbool.h>
 #include <stdint.h>
 
 // iks4a1 datasheet provides sensor address with SDO set to either hi or lo by default.
@@ -175,6 +176,7 @@ void Sensor_StatusToString(struct SensorCodes *sensorCode)
 // check whoami registers
 bool Sensors_Init()
 {
+    LSM6DSV16X_ErrorCode_Reset();
     uint8_t whoami = 0;
 
     // LSM6DSV16X
@@ -361,7 +363,7 @@ bool LPS22DF_Read_Ready()
     return true;
 }
 
-void Attempt_Sensors_Init()
+bool Attempt_Sensors_Init()
 {
     // 3 tries to initialize sensors
     for (int i = 0; i < 3; ++i)
@@ -370,12 +372,42 @@ void Attempt_Sensors_Init()
         {
             if (LSM6DSV16X_ODR_Init() && LSM6DSV16X_DR_Int())
             {
-                return;
+                return true;
             }
         }
+
+        // power down sensors and reset tim3 before retry
+        if (!LSM6DSV16X_Reset())
+        {
+            return false;
+        }
+
+        IWDG_Refresh();
     }
 
-    Error_Handler();
+    return false;
+}
+
+bool LSM6DSV16X_Reset()
+{
+    uint8_t tx_byte = 0x00;
+
+    // stop time first to prevent partial reset on following i2c write fail
+    Stop_TIM3_Pulse();
+
+    // set accel in power-down
+    if (HAL_I2C_Mem_Write(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_CTRL1, 1, &tx_byte, 1, 100) != HAL_OK)
+    {
+        return false;
+    }
+
+    // set gyro in power-down
+    if (HAL_I2C_Mem_Write(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_CTRL2, 1, &tx_byte, 1, 100) != HAL_OK)
+    {
+        return false;
+    }
+
+    return true;
 }
 
 SensorReadStatus LSM6DSV16X_ReadData()
@@ -386,6 +418,8 @@ SensorReadStatus LSM6DSV16X_ReadData()
     uint8_t GyroDataH;
     uint8_t GyroDataL;
     uint8_t status = 0;
+
+    LSM6DSV16X_ErrorCode_Reset();
 
     if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_STATUS_REG, 1, &status, 1, 100) != HAL_OK)
     {
@@ -512,7 +546,6 @@ SensorReadStatus LSM6DSV16X_ReadData()
     // LSM6DSV16X_Data[5] = dps_z;
     _LSM6DSV16X_Sample.dps_z = dps_z;
 
-
     _LSM6DSV16X_Sample_Ptr = &_LSM6DSV16X_Sample;
     return READ_SUCCESS;
 }
@@ -569,7 +602,7 @@ bool write_err()
     return false;
 }
 
-void LSM6DSV16X_DataReady()
+bool LSM6DSV16X_DataReady()
 {
     uint8_t status = 0;
 
@@ -579,13 +612,18 @@ void LSM6DSV16X_DataReady()
     {
         if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_STATUS_REG, 1, &status, 1, 100) != HAL_OK)
         {
-            Error_Handler();
+            continue;
         }
         if (status & 0x01 && status & 0x02)
         {
-            return;
+            return true;
         }
     }
 
-    Error_Handler();
+    return false;
+}
+
+void LSM6DSV16X_ErrorCode_Reset()
+{
+    LSM6DSV16X_SensorCodes.SensorError = NONE;
 }

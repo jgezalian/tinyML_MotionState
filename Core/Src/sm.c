@@ -5,6 +5,7 @@
 #include "motion_sample.h"
 #include "sensors.h"
 #include "uart_cmd.h"
+#include <stdio.h>
 
 typedef enum
 {
@@ -14,7 +15,7 @@ typedef enum
     DATA_READ,
     CLASSIFY,
     DEGRADED,
-    RECOVERY
+    SAFE_MODE
 } States;
 
 const char *const EventsStr[] = {[NO_EVENT] = "NO_EVENT",
@@ -29,6 +30,10 @@ const char *const EventsStr[] = {[NO_EVENT] = "NO_EVENT",
 static States cur_state = NO_STATE;
 SensorReadStatus read_status = TO_READ;
 
+char safe_mode_cause[32];
+char degraded_mode_cause[32];
+
+
 void sm_dispatch(Events event)
 {
     switch (cur_state)
@@ -38,71 +43,87 @@ void sm_dispatch(Events event)
         {
             UartCmd_PrintGeneral("Unexpected event during NO_STATE: ");
             UartCmd_PrintGeneral(EventsStr[event]);
-            cur_state = DEGRADED;
+            Error_Handler();
             break;
         }
         cur_state = BOOT;
         break;
 
     case BOOT:
-        if (event == EVENT_ERROR)
-        {
-            cur_state = DEGRADED;
-            break;
-        }
-
         if (event == EVENT_BOOT_SUCCESS)
         {
             cur_state = SENSOR_INIT;
         }
 
+        else
+        {
+            UartCmd_PrintGeneral("Unexpected event during BOOT: ");
+            UartCmd_PrintGeneral(EventsStr[event]);
+            Error_Handler();
+        }
+
         break;
 
     case SENSOR_INIT:
-        if (event == EVENT_ERROR)
-        {
-            cur_state = DEGRADED;
-            break;
-        }
-
         if (event == EVENT_SENSOR_INIT)
         {
-            Attempt_Sensors_Init();
-            break;
+            if (Attempt_Sensors_Init())
+            {
+                cur_state = DATA_READ;
+                break;
+            }
+            else
+            {
+                cur_state = SAFE_MODE;
+                snprintf(safe_mode_cause, sizeof(safe_mode_cause), "SENSOR_INIT_TIMEOUT");
+            }
         }
 
-        if (event == EVENT_SENSOR_INIT_SUCCESS)
+        else
         {
-            cur_state = DATA_READ;
+            UartCmd_PrintGeneral("Unexpected event during SENSOR_INIT: ");
+            UartCmd_PrintGeneral(EventsStr[event]);
+            Error_Handler();
         }
         break;
 
     case DATA_READ:
-        if (event == EVENT_ERROR)
-        {
-            cur_state = DEGRADED;
-            break;
-        }
+
         if (event == EVENT_DATA_READ)
         {
+            uint32_t start = HAL_GetTick();
             read_status = TO_READ;
 
-            LSM6DSV16X_DataReady();
-            
-            read_status = LSM6DSV16X_ReadData();
-
-
-            if (read_status == READ_FAIL)
+            if (LSM6DSV16X_DataReady())
             {
+                // retry reads for up to 300ms = 5 missed samples (arbitrary threshold)
+                // robust threshold should be determined by fastest motion rate of change
+                while (HAL_GetTick() - start < 300)
+                {
+                    read_status = LSM6DSV16X_ReadData();
+                    if (read_status == READ_SUCCESS)
+                    {
+                        Motion_Sample_Load();
+                        MotionBuffer_AddSample(_Motion_Sample);
+                        return;
+                    }
+                    if (read_status == READ_FAIL)
+                    {
+                        continue;
+                    }
+                }
+
+                // surpassed threshold, drop frame and restart with empty buffer 
+                MotionBuffer_Reset();
                 cur_state = DEGRADED;
-                break;
+                snprintf(degraded_mode_cause, sizeof(degraded_mode_cause), "DROPPED FRAME");
             }
 
-            if (read_status == READ_SUCCESS)
+            else
             {
-                Motion_Sample_Load();
-                MotionBuffer_AddSample(_Motion_Sample);
-                break;
+                // check status registers to see which sensor is failing to produce
+                cur_state = SAFE_MODE;
+                snprintf(safe_mode_cause, sizeof(safe_mode_cause), "SENSOR DATA READY FAIL");
             }
         }
 
@@ -119,11 +140,6 @@ void sm_dispatch(Events event)
         break;
 
     case CLASSIFY:
-        if (event == EVENT_ERROR)
-        {
-            cur_state = DEGRADED;
-            break;
-        }
 
         if (event == EVENT_CLASSIFY)
         {
@@ -142,17 +158,28 @@ void sm_dispatch(Events event)
         break;
 
     case DEGRADED:
-        // to do
-        // check time span of DEGRADED status and decide whether to clear the classification window and due to gap in
-        // samples
-        UartCmd_PrintGeneral("degraded");
+        UartCmd_PrintGeneral("DEGRADED\n\r");
         break;
 
-    case RECOVERY:
-        Error_Handler();
+    case SAFE_MODE:
+        UartCmd_PrintGeneral("SAFE MODE\n\r");
         break;
 
     default:
         break;
     }
+}
+
+bool in_safe_mode()
+{
+    if (cur_state == SAFE_MODE)
+        return true;
+    return false;
+}
+
+bool in_degraded_mode()
+{
+    if (cur_state == DEGRADED)
+        return true;
+    return false;
 }
