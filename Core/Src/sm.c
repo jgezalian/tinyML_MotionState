@@ -1,8 +1,8 @@
 #include "sm.h"
 #include "main.h"
-#include "motion_sample.h"
 #include "model.h"
 #include "motion_features.h"
+#include "motion_sample.h"
 #include "sensors.h"
 #include "uart_cmd.h"
 
@@ -86,12 +86,18 @@ void sm_dispatch(Events event)
         if (event == EVENT_DATA_READ)
         {
             read_status = TO_READ;
+
+            LSM6DSV16X_DataReady();
+            
             read_status = LSM6DSV16X_ReadData();
+
+
             if (read_status == READ_FAIL)
             {
                 cur_state = DEGRADED;
                 break;
             }
+
             if (read_status == READ_SUCCESS)
             {
                 Motion_Sample_Load();
@@ -102,7 +108,7 @@ void sm_dispatch(Events event)
 
         if (event == EVENT_CHECK_BUFFER)
         {
-            if(!MotionBuffer_ShouldClassify())
+            if (!MotionBuffer_ShouldClassify())
             {
                 break;
             }
@@ -136,11 +142,12 @@ void sm_dispatch(Events event)
         break;
 
     case DEGRADED:
-        //to do
-        //check time span of DEGRADED status and decide whether to clear the classification window and due to gap in samples
-	    UartCmd_PrintGeneral("degraded");
+        // to do
+        // check time span of DEGRADED status and decide whether to clear the classification window and due to gap in
+        // samples
+        UartCmd_PrintGeneral("degraded");
         break;
-    
+
     case RECOVERY:
         Error_Handler();
         break;

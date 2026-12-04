@@ -74,7 +74,7 @@ void Error_Handler(void);
 #define TCK_GPIO_Port GPIOA
 
 /* USER CODE BEGIN Private defines */
-
+void Start_TIM3_Pulse();
 /* USER CODE END Private defines */
 
 #ifdef __cplusplus

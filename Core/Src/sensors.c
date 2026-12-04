@@ -1,4 +1,5 @@
 #include "sensors.h"
+#include "main.h"
 #include "sm.h"
 #include "uart_cmd.h"
 #include <stdint.h>
@@ -40,11 +41,14 @@
 #define LPS22DF_WHO_AM_I 0xB4
 
 #define LSM6DSV16X_INT1_CTRL 0x0D
+#define LSM6DSV16X_INT2_CTRL 0x0E
 #define LSM6DSV16X_CTRL1 0x10
 #define LSM6DSV16X_CTRL2 0x11
+#define LSM6DSV16X_CTRL4 0x13
 #define LSM6DSV16X_CTRL6 0x15
 #define LSM6DSV16X_CTRL8 0x17
 #define LSM6DSV16X_STATUS_REG 0x1E
+#define LSM6DSV16X_ODR_TRIG_CFG 0x06
 
 #define LSM6DSV16X_OUTX_L_G 0x22
 #define LSM6DSV16X_OUTX_H_G 0x23
@@ -83,6 +87,7 @@ typedef enum
 {
     ID_MISMATCH,
     READ_READY_ERR,
+    WRITE_ERR,
     STATUS_REG_READ_ERR,
     ACCEL_DATA_READ_ERR,
     GYRO_DATA_READ_ERR,
@@ -109,6 +114,7 @@ const char *SensorStatuses[4];
 const char *const SensorErrorsStr[] = {[ID_MISMATCH] = "ID_MISMATCH",
                                        [NONE] = "NONE",
                                        [READ_READY_ERR] = "READ_READY_ERR",
+                                       [WRITE_ERR] = "WRITE_ERR",
                                        [STATUS_REG_READ_ERR] = "STATUS_REG_READ_ERR",
                                        [ACCEL_DATA_READ_ERR] = "ACCEL_DATA_READ_ERR",
                                        [GYRO_DATA_READ_ERR] = "GYRO_DATA_READ_ERR",
@@ -206,7 +212,7 @@ bool Sensors_Init()
     }
 
     // SHT40_AD1B does not have WHOAMI register, use serial #
-    //[2 * 8-bit data; 8-bit CRC; 2 * 8-bit data; 8-bit CRC]      
+    //[2 * 8-bit data; 8-bit CRC; 2 * 8-bit data; 8-bit CRC]
     uint8_t SHT40_AD1B_SRL_CMD = 0x89;
     SHT40_AD1B_SensorCodes.DeviceReadyStatus =
         HAL_I2C_Master_Transmit(&hi2c1, SHT40_AD1B_ADD, &SHT40_AD1B_SRL_CMD, 1, 100);
@@ -234,62 +240,95 @@ bool Sensors_Init()
     return true;
 }
 
-// settings for data reading
-bool LSM6DSV16X_Read_Ready()
+bool LSM6DSV16X_ODR_Init()
 {
-    // LSM6DSV16X accelerometer
-    //  set data-ready interrupt on INT1_CTRL
-    // to do, actually use data-ready interrupt rather than polling with TIM2 callback
-    uint8_t tx_byte = 0x01;
-    //
-    if (HAL_I2C_Mem_Write(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_INT1_CTRL, 1, &tx_byte, 1, 100) != HAL_OK)
-    {
-        LSM6DSV16X_SensorCodes.SensorError = READ_READY_ERR;
-        Sensor_StatusToString(&LSM6DSV16X_SensorCodes);
-        UartCmd_PrintSensorStatus(SensorStatuses);
-        return false;
-    }
+    uint8_t tx_byte = 0x00;
 
-    // set high performance mode
-    tx_byte = 0x08;
+    // set accel in power-down
     if (HAL_I2C_Mem_Write(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_CTRL1, 1, &tx_byte, 1, 100) != HAL_OK)
     {
-        LSM6DSV16X_SensorCodes.SensorError = READ_READY_ERR;
-        Sensor_StatusToString(&LSM6DSV16X_SensorCodes);
-        UartCmd_PrintSensorStatus(SensorStatuses);
-        return false;
+        return write_err();
     }
 
-    // set full scale to +-2g
-    tx_byte = 0x00;
+    // set gyro in power-down
+    if (HAL_I2C_Mem_Write(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_CTRL2, 1, &tx_byte, 1, 100) != HAL_OK)
+    {
+        return write_err();
+    }
+
+    // set 12 samples per period
+    tx_byte = 0x06;
+    if (HAL_I2C_Mem_Write(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_ODR_TRIG_CFG, 1, &tx_byte, 1, 100) != HAL_OK)
+    {
+        return write_err();
+    }
+
+    // set accel to odr-trigger mode
+    tx_byte = 0x30;
+    if (HAL_I2C_Mem_Write(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_CTRL1, 1, &tx_byte, 1, 100) != HAL_OK)
+    {
+        return write_err();
+    }
+
+    // set gyro to odr-trigger mode
+    tx_byte = 0x30;
+    if (HAL_I2C_Mem_Write(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_CTRL2, 1, &tx_byte, 1, 100) != HAL_OK)
+    {
+        return write_err();
+    }
+
+    // odr sensitive to rising edge of pulse
+    tx_byte = 0x01;
+    if (HAL_I2C_Mem_Write(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_CTRL4, 1, &tx_byte, 1, 100) != HAL_OK)
+    {
+        return write_err();
+    }
+
+    // start tim3 pulse
+    Start_TIM3_Pulse();
+
+    // set accel ODRsel to 12.5hz
+    tx_byte = 0x33;
+    if (HAL_I2C_Mem_Write(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_CTRL1, 1, &tx_byte, 1, 100) != HAL_OK)
+    {
+        return write_err();
+    }
+
+    // set gyro ODRsel to 12.5hz
+    tx_byte = 0x33;
+    if (HAL_I2C_Mem_Write(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_CTRL2, 1, &tx_byte, 1, 100) != HAL_OK)
+    {
+        return write_err();
+    }
+
+    return true;
+}
+
+bool LSM6DSV16X_DR_Int()
+{
+    uint8_t tx_byte = 0x03;
+    if (HAL_I2C_Mem_Write(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_INT1_CTRL, 1, &tx_byte, 1, 100) != HAL_OK)
+    {
+        return write_err();
+    }
+
+    return true;
+}
+
+// settings for data reading
+bool LSM6DSV16X_Set_Scale()
+{
+    // accelerometer
+    //  set full scale to +-2g
+    uint8_t tx_byte = 0x00;
     if (HAL_I2C_Mem_Write(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_CTRL8, 1, &tx_byte, 1, 100) != HAL_OK)
     {
         LSM6DSV16X_SensorCodes.SensorError = READ_READY_ERR;
         return false;
     }
 
-    // LSM6DSV16X gyro
-    // data ready interrupt on INT1_CTRL
-    tx_byte = 0x02;
-    if (HAL_I2C_Mem_Write(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_INT1_CTRL, 1, &tx_byte, 1, 100) != HAL_OK)
-    {
-        LSM6DSV16X_SensorCodes.SensorError = READ_READY_ERR;
-        Sensor_StatusToString(&LSM6DSV16X_SensorCodes);
-        UartCmd_PrintSensorStatus(SensorStatuses);
-        return false;
-    }
-
-    // set high performance mode
-    tx_byte = 0x08;
-    if (HAL_I2C_Mem_Write(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_CTRL2, 1, &tx_byte, 1, 100) != HAL_OK)
-    {
-        LSM6DSV16X_SensorCodes.SensorError = READ_READY_ERR;
-        Sensor_StatusToString(&LSM6DSV16X_SensorCodes);
-        UartCmd_PrintSensorStatus(SensorStatuses);
-        return false;
-    }
-
-    // set dps to +-250
+    // gyro
+    //  set dps to +-250
     tx_byte = 0x01;
     if (HAL_I2C_Mem_Write(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_CTRL6, 1, &tx_byte, 1, 100) != HAL_OK)
     {
@@ -327,10 +366,12 @@ void Attempt_Sensors_Init()
     // 3 tries to initialize sensors
     for (int i = 0; i < 3; ++i)
     {
-        if (Sensors_Init() && LSM6DSV16X_Read_Ready() && LPS22DF_Read_Ready())
+        if (Sensors_Init() && LSM6DSV16X_Set_Scale())
         {
-            sm_dispatch(EVENT_SENSOR_INIT_SUCCESS);
-            return;
+            if (LSM6DSV16X_ODR_Init() && LSM6DSV16X_DR_Int())
+            {
+                return;
+            }
         }
     }
 
@@ -352,131 +393,125 @@ SensorReadStatus LSM6DSV16X_ReadData()
         return READ_FAIL;
     }
 
-    // accel data ready
-    if (status & 0x01)
+    // accel
+    //  x-axis
+    if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTX_L_A, 1, &AccelDataL, 1, 100) != HAL_OK)
     {
-
-        // x-axis
-        if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTX_L_A, 1, &AccelDataL, 1, 100) != HAL_OK)
-        {
-            LSM6DSV16X_SensorCodes.SensorError = ACCEL_DATA_READ_ERR;
-            return READ_FAIL;
-        }
-
-        if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTX_H_A, 1, &AccelDataH, 1, 100) != HAL_OK)
-        {
-            LSM6DSV16X_SensorCodes.SensorError = ACCEL_DATA_READ_ERR;
-            return READ_FAIL;
-        }
-
-        // combine data L/H into one 16-bit word and apply sensitivity factor
-        int16_t ax_raw = (int16_t)(((uint16_t)AccelDataH << 8) | AccelDataL);
-        float ax_mg = LSM6DSV16X_LA_SO * (float)ax_raw;
-        float ax_g = ax_mg / 1000.0f;
-        _LSM6DSV16X_Sample.ax_g = ax_g;
-        // LSM6DSV16X_Data[0] = ax_g;
-
-        // y-axis
-        if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTY_L_A, 1, &AccelDataL, 1, 100) != HAL_OK)
-        {
-            LSM6DSV16X_SensorCodes.SensorError = ACCEL_DATA_READ_ERR;
-            return READ_FAIL;
-        }
-
-        if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTY_H_A, 1, &AccelDataH, 1, 100) != HAL_OK)
-        {
-            LSM6DSV16X_SensorCodes.SensorError = ACCEL_DATA_READ_ERR;
-            return READ_FAIL;
-        }
-
-        // combine data L/H into one 16-bit word and apply sensitivity factor
-        int16_t ay_raw = (int16_t)(((uint16_t)AccelDataH << 8) | AccelDataL);
-        float ay_mg = LSM6DSV16X_LA_SO * (float)ay_raw;
-        float ay_g = ay_mg / 1000.0f;
-        // LSM6DSV16X_Data[1] = ay_g;
-        _LSM6DSV16X_Sample.ay_g = ay_g;
-
-        // z-axis
-        if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTZ_L_A, 1, &AccelDataL, 1, 100) != HAL_OK)
-        {
-            LSM6DSV16X_SensorCodes.SensorError = ACCEL_DATA_READ_ERR;
-            return READ_FAIL;
-        }
-
-        if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTZ_H_A, 1, &AccelDataH, 1, 100) != HAL_OK)
-        {
-            LSM6DSV16X_SensorCodes.SensorError = ACCEL_DATA_READ_ERR;
-            return READ_FAIL;
-        }
-
-        // combine data L/H into one 16-bit word and apply sensitivity factor
-        int16_t az_raw = (int16_t)(((uint16_t)AccelDataH << 8) | AccelDataL);
-        float az_mg = LSM6DSV16X_LA_SO * (float)az_raw;
-        float az_g = az_mg / 1000.0f;
-        // LSM6DSV16X_Data[2] = az_g;
-        _LSM6DSV16X_Sample.az_g = az_g;
+        LSM6DSV16X_SensorCodes.SensorError = ACCEL_DATA_READ_ERR;
+        return READ_FAIL;
     }
 
-    // gyro data ready
-    if (status & 0x02)
+    if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTX_H_A, 1, &AccelDataH, 1, 100) != HAL_OK)
     {
-        // x axis
-        if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTX_L_G, 1, &GyroDataL, 1, 100) != HAL_OK)
-        {
-            LSM6DSV16X_SensorCodes.SensorError = GYRO_DATA_READ_ERR;
-            return READ_FAIL;
-        }
-        if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTX_H_G, 1, &GyroDataH, 1, 100) != HAL_OK)
-        {
-            LSM6DSV16X_SensorCodes.SensorError = GYRO_DATA_READ_ERR;
-            return READ_FAIL;
-        }
-
-        // combine data L/H into one 16-bit word and apply sensitivity factor
-        int16_t mdps_x_raw = (int16_t)(((uint16_t)GyroDataH << 8) | GyroDataL);
-        float mdps_x_float = LSM6DSV16X_G_SO * (float)mdps_x_raw;
-        float dps_x = mdps_x_float / 1000.0f;
-        // LSM6DSV16X_Data[3] = dps_x;
-        _LSM6DSV16X_Sample.dps_x = dps_x;
-
-        // y axis
-        if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTY_L_G, 1, &GyroDataL, 1, 100) != HAL_OK)
-        {
-            LSM6DSV16X_SensorCodes.SensorError = GYRO_DATA_READ_ERR;
-            return READ_FAIL;
-        }
-        if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTY_H_G, 1, &GyroDataH, 1, 100) != HAL_OK)
-        {
-            LSM6DSV16X_SensorCodes.SensorError = GYRO_DATA_READ_ERR;
-            return READ_FAIL;
-        }
-
-        // combine data L/H into one 16-bit word and apply sensitivity factor
-        int16_t mdps_y_raw = (int16_t)(((uint16_t)GyroDataH << 8) | GyroDataL);
-        float mdps_y_float = LSM6DSV16X_G_SO * (float)mdps_y_raw;
-        float dps_y = mdps_y_float / 1000.0f;
-        // LSM6DSV16X_Data[4] = dps_y;
-        _LSM6DSV16X_Sample.dps_y = dps_y;
-
-        // z axis
-        if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTZ_L_G, 1, &GyroDataL, 1, 100) != HAL_OK)
-        {
-            LSM6DSV16X_SensorCodes.SensorError = GYRO_DATA_READ_ERR;
-            return READ_FAIL;
-        }
-        if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTZ_H_G, 1, &GyroDataH, 1, 100) != HAL_OK)
-        {
-            LSM6DSV16X_SensorCodes.SensorError = GYRO_DATA_READ_ERR;
-            return READ_FAIL;
-        }
-
-        // combine data L/H into one 16-bit word and apply sensitivity factor
-        int16_t mdps_z_raw = (int16_t)(((uint16_t)GyroDataH << 8) | GyroDataL);
-        float mdps_z_float = LSM6DSV16X_G_SO * (float)mdps_z_raw;
-        float dps_z = mdps_z_float / 1000.0f;
-        // LSM6DSV16X_Data[5] = dps_z;
-        _LSM6DSV16X_Sample.dps_z = dps_z;
+        LSM6DSV16X_SensorCodes.SensorError = ACCEL_DATA_READ_ERR;
+        return READ_FAIL;
     }
+
+    // combine data L/H into one 16-bit word and apply sensitivity factor
+    int16_t ax_raw = (int16_t)(((uint16_t)AccelDataH << 8) | AccelDataL);
+    float ax_mg = LSM6DSV16X_LA_SO * (float)ax_raw;
+    float ax_g = ax_mg / 1000.0f;
+    _LSM6DSV16X_Sample.ax_g = ax_g;
+    // LSM6DSV16X_Data[0] = ax_g;
+
+    // y-axis
+    if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTY_L_A, 1, &AccelDataL, 1, 100) != HAL_OK)
+    {
+        LSM6DSV16X_SensorCodes.SensorError = ACCEL_DATA_READ_ERR;
+        return READ_FAIL;
+    }
+
+    if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTY_H_A, 1, &AccelDataH, 1, 100) != HAL_OK)
+    {
+        LSM6DSV16X_SensorCodes.SensorError = ACCEL_DATA_READ_ERR;
+        return READ_FAIL;
+    }
+
+    // combine data L/H into one 16-bit word and apply sensitivity factor
+    int16_t ay_raw = (int16_t)(((uint16_t)AccelDataH << 8) | AccelDataL);
+    float ay_mg = LSM6DSV16X_LA_SO * (float)ay_raw;
+    float ay_g = ay_mg / 1000.0f;
+    // LSM6DSV16X_Data[1] = ay_g;
+    _LSM6DSV16X_Sample.ay_g = ay_g;
+
+    // z-axis
+    if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTZ_L_A, 1, &AccelDataL, 1, 100) != HAL_OK)
+    {
+        LSM6DSV16X_SensorCodes.SensorError = ACCEL_DATA_READ_ERR;
+        return READ_FAIL;
+    }
+
+    if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTZ_H_A, 1, &AccelDataH, 1, 100) != HAL_OK)
+    {
+        LSM6DSV16X_SensorCodes.SensorError = ACCEL_DATA_READ_ERR;
+        return READ_FAIL;
+    }
+
+    // combine data L/H into one 16-bit word and apply sensitivity factor
+    int16_t az_raw = (int16_t)(((uint16_t)AccelDataH << 8) | AccelDataL);
+    float az_mg = LSM6DSV16X_LA_SO * (float)az_raw;
+    float az_g = az_mg / 1000.0f;
+    // LSM6DSV16X_Data[2] = az_g;
+    _LSM6DSV16X_Sample.az_g = az_g;
+
+    // gyro
+    //  x axis
+    if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTX_L_G, 1, &GyroDataL, 1, 100) != HAL_OK)
+    {
+        LSM6DSV16X_SensorCodes.SensorError = GYRO_DATA_READ_ERR;
+        return READ_FAIL;
+    }
+    if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTX_H_G, 1, &GyroDataH, 1, 100) != HAL_OK)
+    {
+        LSM6DSV16X_SensorCodes.SensorError = GYRO_DATA_READ_ERR;
+        return READ_FAIL;
+    }
+
+    // combine data L/H into one 16-bit word and apply sensitivity factor
+    int16_t mdps_x_raw = (int16_t)(((uint16_t)GyroDataH << 8) | GyroDataL);
+    float mdps_x_float = LSM6DSV16X_G_SO * (float)mdps_x_raw;
+    float dps_x = mdps_x_float / 1000.0f;
+    // LSM6DSV16X_Data[3] = dps_x;
+    _LSM6DSV16X_Sample.dps_x = dps_x;
+
+    // y axis
+    if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTY_L_G, 1, &GyroDataL, 1, 100) != HAL_OK)
+    {
+        LSM6DSV16X_SensorCodes.SensorError = GYRO_DATA_READ_ERR;
+        return READ_FAIL;
+    }
+    if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTY_H_G, 1, &GyroDataH, 1, 100) != HAL_OK)
+    {
+        LSM6DSV16X_SensorCodes.SensorError = GYRO_DATA_READ_ERR;
+        return READ_FAIL;
+    }
+
+    // combine data L/H into one 16-bit word and apply sensitivity factor
+    int16_t mdps_y_raw = (int16_t)(((uint16_t)GyroDataH << 8) | GyroDataL);
+    float mdps_y_float = LSM6DSV16X_G_SO * (float)mdps_y_raw;
+    float dps_y = mdps_y_float / 1000.0f;
+    // LSM6DSV16X_Data[4] = dps_y;
+    _LSM6DSV16X_Sample.dps_y = dps_y;
+
+    // z axis
+    if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTZ_L_G, 1, &GyroDataL, 1, 100) != HAL_OK)
+    {
+        LSM6DSV16X_SensorCodes.SensorError = GYRO_DATA_READ_ERR;
+        return READ_FAIL;
+    }
+    if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_OUTZ_H_G, 1, &GyroDataH, 1, 100) != HAL_OK)
+    {
+        LSM6DSV16X_SensorCodes.SensorError = GYRO_DATA_READ_ERR;
+        return READ_FAIL;
+    }
+
+    // combine data L/H into one 16-bit word and apply sensitivity factor
+    int16_t mdps_z_raw = (int16_t)(((uint16_t)GyroDataH << 8) | GyroDataL);
+    float mdps_z_float = LSM6DSV16X_G_SO * (float)mdps_z_raw;
+    float dps_z = mdps_z_float / 1000.0f;
+    // LSM6DSV16X_Data[5] = dps_z;
+    _LSM6DSV16X_Sample.dps_z = dps_z;
+
 
     _LSM6DSV16X_Sample_Ptr = &_LSM6DSV16X_Sample;
     return READ_SUCCESS;
@@ -524,4 +559,33 @@ float LPS22DF_ReadData()
     }
 
     return pressure;
+}
+
+bool write_err()
+{
+    LSM6DSV16X_SensorCodes.SensorError = WRITE_ERR;
+    Sensor_StatusToString(&LSM6DSV16X_SensorCodes);
+    UartCmd_PrintSensorStatus(SensorStatuses);
+    return false;
+}
+
+void LSM6DSV16X_DataReady()
+{
+    uint8_t status = 0;
+
+    uint32_t start_tick = HAL_GetTick();
+    // poll status registers for accel/gyro data ready for 100ms
+    while (HAL_GetTick() - start_tick < 100)
+    {
+        if (HAL_I2C_Mem_Read(&hi2c1, LSM6DSV16X_ADD, LSM6DSV16X_STATUS_REG, 1, &status, 1, 100) != HAL_OK)
+        {
+            Error_Handler();
+        }
+        if (status & 0x01 && status & 0x02)
+        {
+            return;
+        }
+    }
+
+    Error_Handler();
 }

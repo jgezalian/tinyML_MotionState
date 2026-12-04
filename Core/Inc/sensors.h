@@ -1,8 +1,8 @@
 #ifndef SENSORS_H
 #define SENSORS_H
 
-#include "main.h"
 #include <stdbool.h>
+#include <stdint.h>
 
 extern struct SensorCodes sensorCode;
 
@@ -26,13 +26,17 @@ typedef struct
 extern LSM6DSV16X_Sample *_LSM6DSV16X_Sample_Ptr;
 
 bool Sensors_Init();
+bool LSM6DSV16X_ODR_Init();
+bool LSM6DSV16X_DR_Int();
 void Attempt_Sensors_Init();
-bool LSM6DSV16X_Read_Ready();
+bool LSM6DSV16X_Set_Scale();
 bool LPS22DF_Read_Ready();
 uint8_t SHT40_CRC(uint8_t *data);
 void CALC_SHT40_AD1B_CRC(uint8_t *data, uint8_t *crc, uint8_t num_bytes);
 void Sensor_StatusToString(struct SensorCodes *sensorCode);
 SensorReadStatus LSM6DSV16X_ReadData();
 float LPS22DF_ReadData();
+void LSM6DSV16X_DataReady();
+bool write_err();
 
 #endif

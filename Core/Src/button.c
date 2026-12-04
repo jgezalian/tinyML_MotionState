@@ -42,3 +42,18 @@ bool Button_WasPressed() {
 GPIO_PinState Button_GetStableState() {
 	return stable_state;
 }
+
+
+// Button_Update();
+// if (Button_WasPressed())
+// {
+//     Led_NextMode();
+//     UartCmd_PrintStatus();
+// }
+// UartCmd_ProcessPending();
+
+// if (led_tick_due)
+// {
+//     led_tick_due = false;
+//     Led_TimerTick();
+// }
